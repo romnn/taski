@@ -1,6 +1,3 @@
-#![allow(clippy::missing_panics_doc)]
-#![cfg_attr(docsrs, feature(doc_cfg))]
-
 //! Async task DAG execution.
 //!
 //! `taski` lets you build a directed acyclic graph (DAG) of tasks and then execute it with a
@@ -41,6 +38,8 @@
 //!
 //! - `render`: enables SVG rendering of schedules and execution traces.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod dag;
 pub mod dependency;
 pub mod execution;
@@ -64,7 +63,7 @@ pub use task::{Error, Input as TaskInput, Ref as TaskRef, Result as TaskResult};
 pub use task::{Task0, Task1, Task2, Task3, Task4, Task5, Task6, Task7, Task8};
 
 #[cfg(doctest)]
-mod compile_fail_tests;
+mod compile_fail;
 
 #[cfg(test)]
 mod tests {
@@ -73,15 +72,8 @@ mod tests {
     use prelude::*;
     use tokio::time::sleep;
 
-    #[allow(unused_imports)]
     pub mod prelude {
-        pub use googletest::{
-            assert_that,
-            fixtures::{ConsumableFixture as _, Fixture as _, FixtureOf, StaticFixture as _},
-            matcher::{Matcher as _, MatcherBase as _},
-            matchers::*,
-        };
-        pub use similar_asserts::assert_eq as sim_assert_eq;
+        pub use googletest::{assert_that, matchers::*};
         pub use std::time::Duration;
 
         pub const MILLISECOND: Duration = Duration::from_millis(1);
@@ -136,21 +128,6 @@ mod tests {
             .to_ascii_lowercase()
             .as_str()
             == "yes"
-    }
-
-    #[allow(unused)]
-    fn assert_unpin<C, A, F>(c: &C)
-    where
-        C: FnOnce(A) -> F,
-        F: Unpin,
-    {
-    }
-
-    #[allow(unused)]
-    fn assert_closure<C, I, O>(c: &C)
-    where
-        C: task::Closure<I, O>,
-    {
     }
 
     static INIT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
@@ -238,7 +215,10 @@ mod tests {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the scenario defines its policy, builds the schedule and checks the run in one place"
+    )]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn custom_scheduler() -> eyre::Result<()> {
         use std::collections::HashMap;
@@ -425,7 +405,7 @@ mod tests {
         impl crate::task::Task2<String, String, String> for Combine {
             async fn run(self: Box<Self>, a: String, b: String) -> TaskResult<String> {
                 sleep(Duration::from_secs(1)).await;
-                Ok(format!("{} {}", &a, &b))
+                Ok(format!("{a} {b}"))
             }
         }
 

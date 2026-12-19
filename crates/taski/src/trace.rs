@@ -14,8 +14,8 @@ use tracing::{Level, Span};
 pub struct Task {
     /// Human-readable label used for debugging and rendering.
     pub label: String,
-    #[cfg(feature = "render")]
     /// Optional color used by the `render` feature.
+    #[cfg(feature = "render")]
     pub color: Option<crate::render::Rgba>,
     /// Start time.
     pub start: Instant,
@@ -74,7 +74,6 @@ pub mod iter {
     }
 
     /// An iterator over all combinations of concurrent tasks of a trace.
-    #[allow(clippy::module_name_repetitions)]
     pub struct ConcurrentIter<'a, T> {
         events: std::vec::IntoIter<(&'a T, Event)>,
         running: HashSet<T>,
@@ -120,9 +119,9 @@ pub mod iter {
 }
 
 impl<T> Trace<T> {
+    /// Creates an empty trace.
     #[must_use]
     #[inline]
-    /// Creates an empty trace.
     pub fn new() -> Self {
         Self {
             start_time: Instant::now(),
@@ -159,34 +158,43 @@ impl<T> Trace<T> {
     }
 }
 
+/// The task that tracing hooks are called for.
 #[derive(Clone, Debug)]
 pub struct TaskContext<'id, L> {
+    /// The id of the task in its schedule.
     pub task_id: dag::TaskId<'id>,
+    /// The task node.
     pub task: crate::task::Ref<'id, L>,
+    /// The time the task may run, or `None` if it is unbounded.
     pub timeout: Option<Duration>,
 }
 
 impl<'id, L> TaskContext<'id, L> {
+    /// Returns the task's name.
     #[must_use]
     pub fn task_name(&self) -> &str {
         self.task.name()
     }
 
+    /// Returns the metadata the task was added with.
     #[must_use]
     pub fn metadata(&self) -> &L {
         self.task.metadata()
     }
 
+    /// Returns the ids of the tasks this task takes its inputs from.
     #[must_use]
     pub fn dependencies(&self) -> &[dag::TaskId<'id>] {
         self.task.dependencies()
     }
 
+    /// Returns the time the task may run, or `None` if it is unbounded.
     #[must_use]
     pub fn timeout(&self) -> Option<Duration> {
         self.timeout
     }
 
+    /// Returns the color the task is rendered in.
     #[cfg(feature = "render")]
     #[must_use]
     pub fn color(&self) -> &Option<crate::render::Rgba> {
@@ -194,31 +202,60 @@ impl<'id, L> TaskContext<'id, L> {
     }
 }
 
+/// How a task finished.
 #[derive(Clone, Copy, Debug)]
 pub enum TaskResultKind<'a> {
+    /// The task returned an output.
     Succeeded,
-    TimedOut { timeout: Duration },
-    Failed { err: &'a crate::task::Error },
+    /// The task ran longer than its timeout and was failed.
+    TimedOut {
+        /// The timeout the task exceeded.
+        timeout: Duration,
+    },
+    /// The task returned an error.
+    Failed {
+        /// The error the task returned.
+        err: &'a crate::task::Error,
+    },
 }
 
+/// Creates the tracing span a task runs in.
 pub trait MakeSpan<'id, L>: Clone + Send + Sync + 'id {
+    /// Creates the span for `task`, which the task's future is instrumented with.
     fn make_span(&mut self, task: &TaskContext<'id, L>) -> Span;
 }
 
+/// Observes a task as it starts.
 pub trait OnTaskStart<'id, L>: Clone + Send + Sync + 'id {
+    /// Called when `task` starts, with the span it runs in.
     fn on_start(&mut self, task: &TaskContext<'id, L>, span: &Span);
 }
 
+/// Observes a task as it finishes.
 pub trait OnTaskResult<'id, L>: Clone + Send + Sync + 'id {
+    /// Called when a started `task` finishes, with how it finished and the span it ran in: its
+    /// future returned, or its timeout expired.
     fn on_result(&mut self, task: &TaskContext<'id, L>, result: TaskResultKind<'_>, span: &Span);
 }
 
+/// The tracing hooks an executor calls for each task it starts.
+///
+/// A dependant skipped because a prerequisite failed never starts, so it gets no span and no
+/// callbacks. A task still in flight when the executor-wide deadline cancels the run got its span
+/// and [`OnTaskStart::on_start`], but no [`OnTaskResult::on_result`].
+///
+/// [`TaskTraceLayer`] implements it from one [`MakeSpan`], [`OnTaskStart`] and [`OnTaskResult`]
+/// each.
 pub trait TaskTrace<'id, L>: Clone + Send + Sync + 'id {
+    /// Creates the span `task` runs in, as [`MakeSpan::make_span`] does.
     fn make_span(&mut self, task: &TaskContext<'id, L>) -> Span;
+    /// Called when `task` starts, as [`OnTaskStart::on_start`] is.
     fn on_start(&mut self, task: &TaskContext<'id, L>, span: &Span);
+    /// Called when `task` finishes, as [`OnTaskResult::on_result`] is.
     fn on_result(&mut self, task: &TaskContext<'id, L>, result: TaskResultKind<'_>, span: &Span);
 }
 
+/// An [`OnTaskStart`] that does nothing.
 #[derive(Debug, Clone, Default)]
 pub struct NoopOnTaskStart;
 
@@ -226,6 +263,7 @@ impl<'id, L> OnTaskStart<'id, L> for NoopOnTaskStart {
     fn on_start(&mut self, _task: &TaskContext<'id, L>, _span: &Span) {}
 }
 
+/// An [`OnTaskResult`] that does nothing.
 #[derive(Debug, Clone, Default)]
 pub struct NoopOnTaskResult;
 
@@ -239,6 +277,7 @@ impl<'id, L> OnTaskResult<'id, L> for NoopOnTaskResult {
     }
 }
 
+/// A [`MakeSpan`] that runs every task in a disabled span.
 #[derive(Debug, Clone, Default)]
 pub struct NoopMakeSpan;
 
@@ -248,6 +287,11 @@ impl<'id, L> MakeSpan<'id, L> for NoopMakeSpan {
     }
 }
 
+/// A [`MakeSpan`] that creates a `taski.task` span named after the task.
+///
+/// The span records the task's index and name, an `otel.name` of `taski::<name>`, and a
+/// `perfetto.track_name`, so a Perfetto trace shows each task on a track of its own. It is created
+/// at [`Level::TRACE`] unless configured otherwise.
 #[derive(Debug, Clone)]
 pub struct DefaultMakeSpan {
     level: Level,
@@ -266,33 +310,42 @@ impl Default for DefaultMakeSpan {
 }
 
 impl DefaultMakeSpan {
+    /// Creates spans at [`Level::TRACE`], each on the track of its task.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Sets the level the spans are created at.
     #[must_use]
     pub fn level(mut self, level: Level) -> Self {
         self.level = level;
         self
     }
 
+    /// Puts every span on the Perfetto track `track_name` instead of the track of its task.
     #[must_use]
     pub fn perfetto_track_name(mut self, track_name: impl Into<Arc<str>>) -> Self {
         self.perfetto_track_name = Some(track_name.into());
         self
     }
 
+    /// Sets the Perfetto track every span goes on, or `None` for the track of its task.
     pub fn set_perfetto_track_name(&mut self, track_name: Option<Arc<str>>) {
         self.perfetto_track_name = track_name;
     }
 
+    /// Whether to set each span's `perfetto.slice_name` field to its task's name.
+    ///
+    /// Every span carries `otel.name = "taski::<task>"` either way; which name a subscriber
+    /// shows is up to it.
     #[must_use]
     pub fn perfetto_slice_name_task_name(mut self, enabled: bool) -> Self {
         self.perfetto_slice_name_task_name = enabled;
         self
     }
 
+    /// Sets whether to set each span's `perfetto.slice_name` field to its task's name.
     pub fn set_perfetto_slice_name_task_name(&mut self, enabled: bool) {
         self.perfetto_slice_name_task_name = enabled;
     }
@@ -356,6 +409,7 @@ where
     }
 }
 
+/// A [`TaskTrace`] made of a [`MakeSpan`], an [`OnTaskStart`] and an [`OnTaskResult`].
 #[derive(Debug, Clone)]
 pub struct TaskTraceLayer<M, S, R> {
     make_span: M,
@@ -363,7 +417,9 @@ pub struct TaskTraceLayer<M, S, R> {
     on_result: R,
 }
 
+/// Runs each task in a [`DefaultMakeSpan`] span and observes nothing else.
 pub type DefaultTaskTraceLayer = TaskTraceLayer<DefaultMakeSpan, NoopOnTaskStart, NoopOnTaskResult>;
+/// Traces nothing.
 pub type NoopTaskTraceLayer = TaskTraceLayer<NoopMakeSpan, NoopOnTaskStart, NoopOnTaskResult>;
 
 impl Default for DefaultTaskTraceLayer {
@@ -387,6 +443,7 @@ impl Default for NoopTaskTraceLayer {
 }
 
 impl DefaultTaskTraceLayer {
+    /// Creates the default layer.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -394,6 +451,7 @@ impl DefaultTaskTraceLayer {
 }
 
 impl NoopTaskTraceLayer {
+    /// Creates a layer that traces nothing.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -401,10 +459,12 @@ impl NoopTaskTraceLayer {
 }
 
 impl<M, S, R> TaskTraceLayer<M, S, R> {
+    /// Returns the span factory, to reconfigure it in place.
     pub fn make_span_mut(&mut self) -> &mut M {
         &mut self.make_span
     }
 
+    /// Replaces the span factory.
     #[must_use]
     pub fn make_span<M2>(self, make_span: M2) -> TaskTraceLayer<M2, S, R> {
         TaskTraceLayer {
@@ -414,6 +474,7 @@ impl<M, S, R> TaskTraceLayer<M, S, R> {
         }
     }
 
+    /// Replaces the hook called when a task starts.
     #[must_use]
     pub fn on_start<S2>(self, on_start: S2) -> TaskTraceLayer<M, S2, R> {
         TaskTraceLayer {
@@ -423,6 +484,7 @@ impl<M, S, R> TaskTraceLayer<M, S, R> {
         }
     }
 
+    /// Replaces the hook called when a task finishes.
     #[must_use]
     pub fn on_result<R2>(self, on_result: R2) -> TaskTraceLayer<M, S, R2> {
         TaskTraceLayer {

@@ -1,7 +1,11 @@
 [package]
 name = "download_and_convert_music_example"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]
@@ -18,10 +22,9 @@ async-process = "2"
 
 # downloading
 reqwest = { version = "0", features = ["stream"] }
-urlencoding = "2"
 tempfile = "3"
 
-taski = { path = "../../" , features = ["render"] }
+taski = { workspace = true, features = ["render"] }
 
-[dev-dependencies]
-pretty_assertions = "1"
+[lints]
+workspace = true

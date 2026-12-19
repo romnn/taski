@@ -233,7 +233,10 @@ impl<'id, L: 'id> Eq for dyn Schedulable<'id, L> + '_ {}
 #[derive(Debug)]
 pub struct Schedule<'id, L: 'id> {
     _guard: generativity::Id<'id>,
-    #[allow(clippy::struct_field_names)]
+    #[expect(
+        clippy::struct_field_names,
+        reason = "every type that carries a schedule's id names the field `schedule_id`"
+    )]
     schedule_id: u64,
     pub(crate) dag: DAG<task::Ref<'id, L>>,
 }
@@ -261,6 +264,11 @@ impl<'id, L: 'id> Schedule<'id, L> {
         dag::TaskId::new(self.schedule_id, idx)
     }
 
+    /// Returns the ids of all tasks, each after the tasks it depends on.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the toposort cannot fail: an edge only ever points to a node added after it"
+    )]
     #[must_use]
     pub fn task_ids_in_topological_order(&self) -> Vec<dag::TaskId<'id>> {
         #[expect(clippy::expect_used, reason = "schedules are dags by construction")]
@@ -271,6 +279,7 @@ impl<'id, L: 'id> Schedule<'id, L> {
             .collect()
     }
 
+    /// Returns the ids of all tasks, each before the tasks it depends on.
     #[must_use]
     pub fn task_ids_in_reverse_topological_order(&self) -> Vec<dag::TaskId<'id>> {
         let mut ids = self.task_ids_in_topological_order();
@@ -278,16 +287,25 @@ impl<'id, L: 'id> Schedule<'id, L> {
         ids
     }
 
+    /// Groups the ids of all tasks into layers, each task after every task that depends on it.
+    ///
+    /// The first layer holds the tasks nothing depends on, and each later layer the tasks whose
+    /// dependants all lie in earlier layers, so the layers can be torn down in order. Each layer
+    /// is sorted by node index.
     #[must_use]
     pub fn task_ids_in_reverse_topological_layers(&self) -> Vec<Vec<dag::TaskId<'id>>> {
         let node_count = self.dag.node_count();
-        let mut remaining_dependant_counts = vec![0_usize; node_count];
-        for idx in self.dag.node_indices() {
-            remaining_dependant_counts[idx.index()] = self
-                .dag
-                .neighbors_directed(idx, pg::Direction::Outgoing)
-                .count();
-        }
+        // Nodes are never removed, so `node_indices` yields every index from zero in order and
+        // a node's index is its position here.
+        let mut remaining_dependant_counts: Vec<usize> = self
+            .dag
+            .node_indices()
+            .map(|idx| {
+                self.dag
+                    .neighbors_directed(idx, pg::Direction::Outgoing)
+                    .count()
+            })
+            .collect();
 
         let mut layers = Vec::new();
         let mut processed_count = 0_usize;
@@ -295,7 +313,9 @@ impl<'id, L: 'id> Schedule<'id, L> {
         let mut current: Vec<pg::graph::NodeIndex<usize>> = self
             .dag
             .node_indices()
-            .filter(|idx| remaining_dependant_counts[idx.index()] == 0)
+            .zip(&remaining_dependant_counts)
+            .filter(|(_, remaining)| **remaining == 0)
+            .map(|(idx, _)| idx)
             .collect();
         current.sort_by_key(|idx| idx.index());
 
@@ -448,6 +468,10 @@ impl<'id, L: 'id> Schedule<'id, L> {
 
     /// Add an input value without any dependencies to be used by other tasks,
     /// attaching user-provided metadata.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "adding an input cannot fail, since an input has no dependencies"
+    )]
     pub fn add_input_with_metadata<O>(&mut self, input: O, metadata: L) -> dag::Handle<'id, O>
     where
         O: std::fmt::Debug + Send + Sync + 'static,

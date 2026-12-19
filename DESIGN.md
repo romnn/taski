@@ -161,7 +161,7 @@ Enable the `render` feature to render:
 - The schedule graph (`Schedule::render_to(...)`)
 - The execution trace (`Trace::render_to(...)`)
 
-The repository contains examples and committed SVGs under `src/tests/` and `examples/`.
+The repository contains examples and committed SVGs under `crates/taski/src/tests/` and `examples/`.
 
 ## Development
 

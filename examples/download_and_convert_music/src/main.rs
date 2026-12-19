@@ -1,3 +1,6 @@
+//! Downloads two audio files and joins them with ffmpeg, once as a concurrent `taski` schedule
+//! and once serially.
+
 mod concurrent;
 mod serial;
 
@@ -20,7 +23,7 @@ enum Label {
 }
 
 #[derive(Clone)]
-pub struct PrettyUrl(reqwest::Url);
+struct PrettyUrl(reqwest::Url);
 
 impl std::fmt::Debug for PrettyUrl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -91,17 +94,13 @@ impl taski::Task2<PathBuf, PathBuf, PathBuf> for CombineAudio {
 
         println!(
             "combining {} and {}",
-            &audio1_path.display(),
-            &audio2_path.display()
+            audio1_path.display(),
+            audio2_path.display()
         );
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
             "-i",
-            &format!(
-                "concat:{}|{}",
-                &audio1_path.display(),
-                &audio2_path.display()
-            ),
+            &format!("concat:{}|{}", audio1_path.display(), audio2_path.display()),
             "-acodec",
             "copy",
             &output_path.to_string_lossy(),
@@ -156,9 +155,14 @@ async fn main() -> eyre::Result<()> {
         ))?,
         reqwest::Url::parse(&format!("{INCOMPETECH}/The%20Ice%20Giants.mp3"))?,
     ];
-    let mut urls = args.urls.into_iter().chain(default_urls);
-    let first_url = PrettyUrl(urls.next().unwrap());
-    let second_url = PrettyUrl(urls.next().unwrap());
+    let [first_default, second_default] = default_urls;
+    let mut supplied = args.urls.into_iter();
+    let (first_url, second_url) = match (supplied.next(), supplied.next()) {
+        (Some(first), Some(second)) => (first, second),
+        (Some(first), None) => (first, first_default),
+        (None, _) => (first_default, second_default),
+    };
+    let (first_url, second_url) = (PrettyUrl(first_url), PrettyUrl(second_url));
 
     let options = Options {
         first_url,

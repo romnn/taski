@@ -1,45 +1,103 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
 version: "3"
+
 tasks:
   default:
     cmds:
-      - task: run
+      - task --list-all
 
-  build:
-    desc: "build in debug mode"
+  format:
     cmds:
-      - cargo build --all-targets {{.CLI_ARGS}}
-
-  build:fc:
-    desc: "build in debug mode for all combinations of features"
-    cmds:
-      - cargo fc build --all-targets {{.CLI_ARGS}}
-
-  build:release:
-    desc: "build in release mode"
-    cmds:
-      - cargo build --all-targets --release {{.CLI_ARGS}}
-
-  typos:
-    desc: "check repository for typos"
-    aliases: [spellcheck]
-    cmds:
-      - typos
+      - cargo fmt --all {{.CLI_ARGS}}
 
   check:
-    desc: "check cargo workspace"
-    dir: "{{.ROOT_DIR}}"
     cmds:
       - cargo check --workspace --all-targets {{.CLI_ARGS}}
 
   check:fc:
-    desc: "check cargo workspace for all combinations of features"
-    dir: "{{.ROOT_DIR}}"
     cmds:
-      - cargo fc check --workspace --all-targets {{.CLI_ARGS}}
+      - cargo fc check --all-targets {{.CLI_ARGS}}
+
+  test:
+    cmds:
+      - cargo nextest run -P default --workspace --all-targets --no-tests warn {{.CLI_ARGS}}
+
+  test:fc:
+    cmds:
+      - cargo fc nextest run -P default --all-targets --no-tests warn {{.CLI_ARGS}}
+
+  test:doc:
+    cmds:
+      - cargo test --doc --workspace {{.CLI_ARGS}}
+
+  lint:
+    desc: "lint the workspace with clippy and ast-grep"
+    cmds:
+      - cargo lint --workspace --all-features
+      - task: lint:ast
+
+  lint:fc:
+    desc: "lint every configured target and feature combination, then with ast-grep"
+    cmds:
+      - cargo fc lint
+      - task: lint:ast
+
+  lint:fix:
+    desc: "apply clippy's automatic fixes, then lint with ast-grep"
+    aliases: [fix]
+    cmds:
+      - cargo fixit --workspace --all-features
+      - task: lint:ast
+
+  lint:ast:
+    desc: "lint source structure with ast-grep"
+    cmds:
+      # Without COLORFGBG, ast-grep asks the terminal for its background color and stops listening
+      # after 20 ms; a terminal that answers later leaves the raw reply in the shell's input.
+      - COLORFGBG="${COLORFGBG:-15;0}" ast-grep scan {{.CLI_ARGS}}
+
+  ast-grep:shared:check:
+    desc: "check that .ast-grep/shared holds the rule packs mise.lock pins"
+    cmds:
+      # The tool's postinstall hook rewrites the copy from the locked release.
+      - mise install --locked github:romnn/ast-grep-rules
+      - |
+        set -e
+        status=$(git status --porcelain --untracked-files=all --ignored=matching -- .ast-grep/shared)
+        if [ -n "$status" ]; then
+          echo "$status"
+          echo "commit .ast-grep/shared together with the mise.lock that pins it" >&2
+          exit 1
+        fi
+
+  lint:actions:
+    cmds:
+      - actionlint {{.CLI_ARGS}}
+
+  audit:
+    cmds:
+      - cargo audit {{.CLI_ARGS}}
+
+  unused:
+    aliases: [unused-dependencies]
+    cmds:
+      - cargo +nightly fc udeps --maximal-features --all-targets {{.CLI_ARGS}}
+
+  typos:
+    aliases: [spellcheck]
+    cmds:
+      - typos {{.CLI_ARGS}}
+
+  build:
+    cmds:
+      - cargo build --all-targets {{.CLI_ARGS}}
+
+  build:release:
+    cmds:
+      - cargo build --all-targets --release {{.CLI_ARGS}}
 
   clean:
-    desc: "clean cargo workspace"
+    desc: "remove all build output"
     cmds:
       - cargo clean {{.CLI_ARGS}}
 
@@ -50,70 +108,51 @@ tasks:
     cmds:
       - cargo +nightly watchdoc --all-features {{.CLI_ARGS}}
 
+
+  cooldown:check:
+    desc: "fail if any resolved dependency is younger than the cooldown"
+    cmds:
+      - "cooldown check --sync {{.CLI_ARGS}}"
+
   outdated:
-    desc: "check for outdated cargo workspace dependencies"
+    desc: "list outdated deps (incl. new majors): adoptable now vs still in cooldown"
     cmds:
-      - cargo outdated --workspace --ignore-external-rel --exit-code 1 -v {{.CLI_ARGS}}
+      - "cooldown outdated --sync {{.CLI_ARGS}}"
 
-  unused:
-    desc: "check for unused cargo workspace dependencies"
-    aliases: [unused-dependencies]
+  outdated:minor:
+    desc: "list outdated deps within the current major only"
     cmds:
-      - cargo +nightly udeps {{.CLI_ARGS}}
+      - "cooldown outdated --no-major --sync {{.CLI_ARGS}}"
 
-  audit:
-    desc: "audit cargo workspace dependencies"
+  upgrade:
+    desc: "upgrade all deps incl. cross-major bumps, within the cooldown"
+    aliases: [update]
     cmds:
-      - cargo audit {{.CLI_ARGS}}
+      - "cooldown upgrade --major --sync {{.CLI_ARGS}}"
 
-  format:
-    desc: "format cargo workspace"
+  upgrade:minor:
+    desc: "upgrade all deps within their current major, within the cooldown"
     cmds:
-      - cargo fmt {{.CLI_ARGS}}
+      - "cooldown upgrade --no-major --sync {{.CLI_ARGS}}"
 
-  test:
-    desc: "test cargo workspace"
+  upgrade:latest:
+    desc: "upgrade ignoring the cooldown window — use deliberately"
+    prompt:
+      - "DANGER: this bypasses the supply-chain cooldown and adopts brand-new (possibly
+        compromised) releases. Prefer 'task upgrade' / 'task upgrade:minor'. Continue?"
     cmds:
-      - cargo test --workspace --all-targets {{.CLI_ARGS}}
+      - "cooldown upgrade --latest {{.CLI_ARGS}}"
 
-  test:fc:
-    desc: "test cargo workspace for all combinations of features"
+  mise:upgrade:
+    desc: "upgrade mise-managed tools and refresh the lockfile"
+    env:
+      # A fresh release is invisible for up to an hour behind mise's remote-versions cache
+      # (fetch_remote_versions_cache = "1h"); upgrading is exactly when the listing must be live.
+      MISE_FETCH_REMOTE_VERSIONS_CACHE: "0s"
+      # mise resolves `latest` for GitHub tools through its hosted version index, which trails a
+      # fresh release even with that cache off.
+      # Asking GitHub directly lets an upgrade adopt a release the moment it is published.
+      MISE_USE_VERSIONS_HOST: "0"
     cmds:
-      - cargo fc test --workspace --all-targets {{.CLI_ARGS}}
-
-  lint:
-    desc: "lint cargo workspace"
-    cmds:
-      # prettier-ignore
-      - >-
-        cargo clippy
-        --workspace --all-targets --all-features
-        {{.CLI_ARGS}}
-        -- -Dclippy::all -Dclippy::pedantic
-
-  lint:fc:
-    desc: "lint cargo workspace for feature combinations"
-    cmds:
-      # prettier-ignore
-      - >-
-        cargo fc clippy
-        --workspace --all-targets
-        {{.CLI_ARGS}}
-        -- -Dclippy::all -Dclippy::pedantic
-
-  lint:fix:
-    desc: "lint and fix cargo workspace"
-    aliases: [fix]
-    cmds:
-      # prettier-ignore
-      - >-
-        cargo clippy
-        --fix --allow-dirty --allow-staged
-        --workspace --all-targets --all-features
-        {{.CLI_ARGS}}
-        -- -Dclippy::all -Dclippy::pedantic
-
-  lint:actions:
-    desc: "lint github actions"
-    cmds:
-      - actionlint
+      - mise upgrade {{.CLI_ARGS}}
+      - mise lock

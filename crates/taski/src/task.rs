@@ -45,7 +45,9 @@ pub type Ref<'id, L> = Arc<dyn Schedulable<'id, L> + 'id>;
 ///
 /// `taski` stores task failures as boxed trait objects so tasks can return arbitrary error types.
 /// Most users interact with errors via [`Result`].
-pub struct Error(pub Box<dyn std::error::Error + Send + Sync + 'static>);
+#[derive(thiserror::Error)]
+#[error(transparent)]
+pub struct Error(#[from] pub Box<dyn std::error::Error + Send + Sync + 'static>);
 
 impl Error {
     /// Wraps an error value.
@@ -60,34 +62,6 @@ impl Error {
 impl std::fmt::Debug for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(&self.0, f)
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
-    }
-
-    #[allow(deprecated)]
-    fn description(&self) -> &str {
-        self.0.description()
-    }
-
-    #[allow(deprecated)]
-    fn cause(&self) -> Option<&dyn std::error::Error> {
-        self.0.cause()
-    }
-}
-
-impl From<Box<dyn std::error::Error + Send + Sync + 'static>> for Error {
-    fn from(error: Box<dyn std::error::Error + Send + Sync + 'static>) -> Self {
-        Self(error)
     }
 }
 
@@ -131,45 +105,6 @@ impl<I, O> PendingTask<I, O> {
     }
 }
 
-/// Internal state of a task
-#[allow(dead_code)]
-pub(crate) enum InternalState<I, O> {
-    /// Task is pending and waiting to be run
-    Pending(PendingTask<I, O>),
-    /// Task is running
-    Running,
-    /// Task succeeded with the desired output
-    Succeeded(O),
-    /// Task failed with an error
-    #[allow(unused)]
-    Failed(Error),
-}
-
-#[allow(dead_code)]
-impl<I, O> InternalState<I, O> {
-    /// Whether the task is in `Pending` state.
-    #[allow(unused)]
-    pub fn is_pending(&self) -> bool {
-        matches!(self, Self::Pending(_))
-    }
-
-    /// Whether the task is in `Running` state.
-    pub fn is_running(&self) -> bool {
-        matches!(self, Self::Running)
-    }
-
-    /// Whether the task is in `Succeeded` state.
-    pub fn did_succeed(&self) -> bool {
-        matches!(self, Self::Succeeded(_))
-    }
-
-    /// Whether the task is in `Failed` state.
-    #[allow(unused)]
-    pub fn did_fail(&self) -> bool {
-        matches!(self, Self::Failed(_))
-    }
-}
-
 /// The state of a task.
 #[derive(Debug, Clone)]
 pub enum State {
@@ -184,8 +119,8 @@ pub enum State {
 }
 
 impl State {
-    #[must_use]
     /// Whether the task is in `Pending` state.
+    #[must_use]
     pub fn is_pending(&self) -> bool {
         matches!(self, Self::Pending)
     }
@@ -196,8 +131,8 @@ impl State {
         matches!(self, Self::Running)
     }
 
-    #[must_use]
     /// Whether the task is in `Succeeded` state.
+    #[must_use]
     pub fn did_succeed(&self) -> bool {
         matches!(self, Self::Succeeded)
     }
@@ -209,10 +144,10 @@ impl State {
     }
 }
 
-#[async_trait::async_trait]
 /// Base task trait used by the executor.
 ///
 /// Most users implement one of the `TaskN` traits instead of implementing this directly.
+#[async_trait::async_trait]
 pub trait Task<I, O> {
     /// Runs the task.
     ///
@@ -386,10 +321,10 @@ impl<'id, I, O, L> Node<'id, I, O, L> {
         I: Send + 'static,
         L: std::fmt::Debug,
     {
-        #[cfg(not(feature = "render"))]
-        let color = None;
-        #[cfg(feature = "render")]
-        let color = Some(crate::render::color_from_id(index));
+        let color = cfg_select! {
+            feature = "render" => Some(crate::render::color_from_id(index)),
+            _ => None,
+        };
 
         let task_name = {
             let task_name = format!("{metadata:?}");
@@ -542,7 +477,7 @@ macro_rules! task {
         #[allow(
             non_snake_case,
             clippy::too_many_arguments,
-            clippy::module_name_repetitions,
+            reason = "the inputs are named after their type parameters, and only the widest arities pass clippy's argument limit"
         )]
         #[async_trait::async_trait]
         pub trait $name<$( $type ),*, O>: std::fmt::Debug {
@@ -555,17 +490,25 @@ result, e.g. `taski::task::Result<Result<T, E>>`.
             ")]
             async fn run(self: Box<Self>, $($type: $type),*) -> Result<O>;
 
+            /// The name of the task, used for rendering and tracing.
+            ///
+            /// Defaults to the task's `Debug` output.
             fn name(&self) -> String {
                 format!("{self:?}")
             }
 
+            /// The color of the task when rendered.
             fn color(&self) -> Option<crate::render::Rgba> {
                 None
             }
 
         }
 
-        #[allow(non_snake_case, clippy::too_many_arguments)]
+        #[allow(
+            non_snake_case,
+            clippy::too_many_arguments,
+            reason = "the inputs are named after their type parameters, and only the widest arities pass clippy's argument limit"
+        )]
         #[async_trait::async_trait]
         impl<T, $( $type ),*, O> Task<($( $type ),*,), O> for T
         where
@@ -598,19 +541,22 @@ task!(Task6: T1, T2, T3, T4, T5, T6);
 task!(Task7: T1, T2, T3, T4, T5, T6, T7);
 task!(Task8: T1, T2, T3, T4, T5, T6, T7, T8);
 
-#[async_trait::async_trait]
-#[allow(clippy::module_name_repetitions)]
 /// Task with zero inputs.
 ///
 /// This is useful for source nodes and constant producers.
+#[async_trait::async_trait]
 pub trait Task0<O>: std::fmt::Debug {
     /// Runs the task.
     async fn run(self: Box<Self>) -> Result<O>;
 
+    /// The name of the task, used for rendering and tracing.
+    ///
+    /// Defaults to the task's `Debug` output.
     fn name(&self) -> String {
         format!("{self:?}")
     }
 
+    /// The color of the task when rendered.
     fn color(&self) -> Option<crate::render::Rgba> {
         None
     }
@@ -646,7 +592,7 @@ them to be passed to [`crate::Schedule::add_closure`].
         #[allow(
             non_snake_case,
             clippy::too_many_arguments,
-            clippy::module_name_repetitions,
+            reason = "the inputs are named after their type parameters, and only the widest arities pass clippy's argument limit"
         )]
         #[async_trait::async_trait]
         pub trait $name<$( $type ),*, O> {
@@ -658,7 +604,11 @@ The returned future must resolve to [`crate::task::Result<O>`].
             fn run(self: Box<Self>, $($type: $type),*) -> Fut<O>;
         }
 
-        #[allow(non_snake_case, clippy::too_many_arguments)]
+        #[allow(
+            non_snake_case,
+            clippy::too_many_arguments,
+            reason = "the inputs are named after their type parameters, and only the widest arities pass clippy's argument limit"
+        )]
         #[async_trait::async_trait]
         impl<F, C, $( $type ),*, O> $name<$( $type ),*, O> for C
         where
@@ -670,7 +620,11 @@ The returned future must resolve to [`crate::task::Result<O>`].
             }
         }
 
-        #[allow(non_snake_case, clippy::too_many_arguments)]
+        #[allow(
+            non_snake_case,
+            clippy::too_many_arguments,
+            reason = "the inputs are named after their type parameters, and only the widest arities pass clippy's argument limit"
+        )]
         #[async_trait::async_trait]
         impl<C, $( $type ),*, O> Closure<($( $type ),*,), O> for C
         where
