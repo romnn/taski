@@ -1,3 +1,5 @@
-/target
 .DS_Store
+/target/
+/.task/
+.cooldown.lock
 .env

@@ -1,10 +1,21 @@
 ## taski
 
-[<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/romnn/taski/build.yaml?branch=main&label=build">](https://github.com/romnn/taski/actions/workflows/build.yaml)
-[<img alt="test status" src="https://img.shields.io/github/actions/workflow/status/romnn/taski/test.yaml?branch=main&label=test">](https://github.com/romnn/taski/actions/workflows/test.yaml)
-[![dependency status](https://deps.rs/repo/github/romnn/taski/status.svg)](https://deps.rs/repo/github/romnn/taski)
-[<img alt="crates.io" src="https://img.shields.io/crates/v/taski">](https://crates.io/crates/taski)
-[<img alt="docs.rs" src="https://img.shields.io/docsrs/taski/latest?label=docs.rs">](https://docs.rs/taski)
+<p align="center">
+    <a href="https://github.com/romnn/taski/actions/workflows/test.yaml"
+        ><img
+            alt="test status"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/taski/test.yaml?branch=main&label=test"
+    /></a>
+    <a href="https://deps.rs/repo/github/romnn/taski"
+        ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/taski/status.svg"
+    /></a>
+    <a href="https://docs.rs/taski"
+        ><img alt="docs.rs" src="https://img.shields.io/docsrs/taski/latest?label=docs.rs"
+    /></a>
+    <a href="https://crates.io/crates/taski"
+        ><img alt="crates.io" src="https://img.shields.io/crates/v/taski"
+    /></a>
+</p>
 
 `taski` is a small library for building and executing **async task DAGs**.
 
