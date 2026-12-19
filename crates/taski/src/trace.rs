@@ -240,8 +240,9 @@ pub trait OnTaskResult<'id, L>: Clone + Send + Sync + 'id {
 
 /// The tracing hooks an executor calls for each task it starts.
 ///
-/// A dependant skipped because a prerequisite failed, and a task cancelled with the whole executor,
-/// never start, so they get no span and no callbacks.
+/// A dependant skipped because a prerequisite failed never starts, so it gets no span and no
+/// callbacks. A task still in flight when the executor-wide deadline cancels the run got its span
+/// and [`OnTaskStart::on_start`], but no [`OnTaskResult::on_result`].
 ///
 /// [`TaskTraceLayer`] implements it from one [`MakeSpan`], [`OnTaskStart`] and [`OnTaskResult`]
 /// each.
