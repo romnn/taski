@@ -233,11 +233,15 @@ pub trait OnTaskStart<'id, L>: Clone + Send + Sync + 'id {
 
 /// Observes a task as it finishes.
 pub trait OnTaskResult<'id, L>: Clone + Send + Sync + 'id {
-    /// Called when `task` finishes, with how it finished and the span it ran in.
+    /// Called when a started `task` finishes, with how it finished and the span it ran in: its
+    /// future returned, or its timeout expired.
     fn on_result(&mut self, task: &TaskContext<'id, L>, result: TaskResultKind<'_>, span: &Span);
 }
 
-/// The tracing hooks an executor calls for every task.
+/// The tracing hooks an executor calls for each task it starts.
+///
+/// A dependant skipped because a prerequisite failed, and a task cancelled with the whole executor,
+/// never start, so they get no span and no callbacks.
 ///
 /// [`TaskTraceLayer`] implements it from one [`MakeSpan`], [`OnTaskStart`] and [`OnTaskResult`]
 /// each.
@@ -330,14 +334,17 @@ impl DefaultMakeSpan {
         self.perfetto_track_name = track_name;
     }
 
-    /// Whether to name each span's Perfetto slice after its task instead of `taski.task`.
+    /// Whether to set each span's `perfetto.slice_name` field to its task's name.
+    ///
+    /// Every span carries `otel.name = "taski::<task>"` either way; which name a subscriber
+    /// shows is up to it.
     #[must_use]
     pub fn perfetto_slice_name_task_name(mut self, enabled: bool) -> Self {
         self.perfetto_slice_name_task_name = enabled;
         self
     }
 
-    /// Sets whether to name each span's Perfetto slice after its task instead of `taski.task`.
+    /// Sets whether to set each span's `perfetto.slice_name` field to its task's name.
     pub fn set_perfetto_slice_name_task_name(&mut self, enabled: bool) {
         self.perfetto_slice_name_task_name = enabled;
     }
