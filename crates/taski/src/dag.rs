@@ -60,8 +60,8 @@ impl TaskId<'_> {
         self.schedule_id
     }
 
-    #[must_use]
     /// Returns the underlying node index.
+    #[must_use]
     pub fn idx(self) -> Idx {
         self.idx
     }
@@ -76,8 +76,8 @@ impl<'id, O> Handle<'id, O> {
         }
     }
 
-    #[must_use]
     /// Returns the branded task id for this handle.
+    #[must_use]
     pub fn task_id(self) -> TaskId<'id> {
         self.task_id
     }
@@ -131,8 +131,8 @@ where
         dfs
     }
 
-    #[must_use]
     /// Filters nodes to traverse.
+    #[must_use]
     pub fn filter(mut self, filter: F) -> Self
     where
         F: Fn(&N) -> bool,
@@ -141,8 +141,8 @@ where
         self
     }
 
-    #[must_use]
     /// Sets a maximum traversal depth.
+    #[must_use]
     pub fn max_depth(mut self, depth: usize) -> Self {
         self.max_depth = Some(depth);
         self

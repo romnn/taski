@@ -1,5 +1,3 @@
-#![allow(clippy::just_underscores_and_digits, clippy::used_underscore_binding)]
-
 use color_eyre::eyre;
 use taski::{PolicyExecutor, Schedule, TaskResult};
 
@@ -21,15 +19,15 @@ impl taski::Task2<i32, i32, i32> for SumTwoNumbers {
 pub async fn run() -> eyre::Result<Option<i32>> {
     taski::make_guard!(guard);
     let mut graph = Schedule::new(guard);
-    let _1 = graph.add_input(1);
-    let _2 = graph.add_input(2);
-    let _4 = graph.add_input(4);
+    let one = graph.add_input(1);
+    let two = graph.add_input(2);
+    let four = graph.add_input(4);
 
-    // sets _1 and _2 as _3's dependencies (arguments)
-    let _3 = graph.add_node(SumTwoNumbers {}, (_1, _2))?;
+    // sets one and two as three's dependencies (arguments)
+    let three = graph.add_node(SumTwoNumbers {}, (one, two))?;
 
-    // sets _3 and _4 as _7's dependencies (arguments)
-    let _7 = graph.add_node(SumTwoNumbers {}, (_3, _4))?;
+    // sets three and four as seven's dependencies (arguments)
+    let seven = graph.add_node(SumTwoNumbers {}, (three, four))?;
 
     let mut executor = PolicyExecutor::fifo(graph);
     executor.run().await?;
@@ -37,7 +35,7 @@ pub async fn run() -> eyre::Result<Option<i32>> {
     // optional: render the DAG graph and an execution trace.
     super::render(&executor, "tasks")?;
 
-    Ok(executor.execution().output_ref(_7).copied())
+    Ok(executor.execution().output_ref(seven).copied())
 }
 
 #[cfg(test)]

@@ -61,8 +61,12 @@ pub enum RunError {
 /// An error used for failing individual tasks due to timeouts.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum TimeoutError {
+    /// The task ran longer than its timeout.
     #[error("task timed out after {timeout:?}")]
-    TaskTimedOut { timeout: Duration },
+    TaskTimedOut {
+        /// The timeout the task exceeded.
+        timeout: Duration,
+    },
 }
 
 /// Executes a [`Schedule`] using a scheduling policy.
@@ -71,7 +75,6 @@ pub enum TimeoutError {
 /// - [`PolicyExecutor::fifo`]
 /// - [`PolicyExecutor::priority`]
 /// - [`PolicyExecutor::custom`]
-#[allow(clippy::module_name_repetitions)]
 pub struct PolicyExecutor<'id, P, L, TTrace = trace::DefaultTaskTraceLayer> {
     schedule_id: u64,
     schedule: Schedule<'id, L>,
@@ -128,6 +131,8 @@ impl<'id, P, L, TTrace> PolicyExecutor<'id, P, L, TTrace>
 where
     L: 'id,
 {
+    /// Replaces the hooks that create a tracing span for each task and observe its start and
+    /// result.
     #[must_use]
     pub fn with_task_trace<TTrace2>(
         self,
@@ -144,16 +149,19 @@ where
         }
     }
 
+    /// Alias for [`PolicyExecutor::with_task_trace`].
     #[must_use]
     pub fn with_trace<TTrace2>(self, task_trace: TTrace2) -> PolicyExecutor<'id, P, L, TTrace2> {
         self.with_task_trace(task_trace)
     }
 
+    /// Returns the hooks that trace each task.
     #[must_use]
     pub fn task_trace(&self) -> &TTrace {
         &self.task_trace
     }
 
+    /// Returns the hooks that trace each task, to reconfigure them before a run.
     pub fn task_trace_mut(&mut self) -> &mut TTrace {
         &mut self.task_trace
     }
@@ -288,7 +296,10 @@ where
     /// # Errors
     /// - If the executor stalls (no runnable tasks and no running futures).
     /// - If a task panics.
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop starts ready tasks, collects their results and propagates failures, which share its local state"
+    )]
     pub async fn run(&mut self) -> Result<RunReport, RunError> {
         use futures::stream::{FuturesUnordered, StreamExt};
         use std::time::Instant;
@@ -302,19 +313,28 @@ where
         let node_count = self.schedule.dag.node_count();
         let mut succeeded_tasks = 0usize;
         let mut failed_tasks = 0usize;
-        let mut remaining_dependencies = vec![0usize; node_count];
-        for node_idx in self.schedule.dag.node_indices() {
-            let incoming = self
-                .schedule
-                .dag
-                .neighbors_directed(node_idx, petgraph::Direction::Incoming)
-                .count();
-            remaining_dependencies[node_idx.index()] = incoming;
-        }
+        // Nodes are never removed, so `node_indices` yields every index from zero in order and
+        // a node's index is its position here.
+        let mut remaining_dependencies: Vec<usize> = self
+            .schedule
+            .dag
+            .node_indices()
+            .map(|node_idx| {
+                self.schedule
+                    .dag
+                    .neighbors_directed(node_idx, petgraph::Direction::Incoming)
+                    .count()
+            })
+            .collect();
 
         self.policy.reset();
-        for node_idx in self.schedule.dag.node_indices() {
-            if remaining_dependencies[node_idx.index()] == 0 {
+        for (node_idx, remaining) in self
+            .schedule
+            .dag
+            .node_indices()
+            .zip(&remaining_dependencies)
+        {
+            if *remaining == 0 {
                 self.policy
                     .on_task_ready(dag::TaskId::new(self.schedule_id, node_idx), &self.schedule);
             }
@@ -323,7 +343,7 @@ where
         while self.execution.unfinished_count() > 0 {
             while let Some(task_id) = self.policy.next_task(&self.schedule, &self.execution) {
                 let task = &self.schedule.dag[task_id.idx()];
-                log::debug!("adding {:?}", &task);
+                log::debug!("adding {task:?}");
 
                 self.execution.mark_running(task_id, Instant::now());
                 self.policy.on_task_started(task_id, &self.schedule);

@@ -1,3 +1,5 @@
+//! Tests of the public API, used the way a dependent crate uses it.
+
 use color_eyre::eyre;
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -255,7 +257,7 @@ async fn render_smoke_tests_for_empty_and_non_empty() -> eyre::Result<()> {
     taski::make_guard!(guard_empty);
     let empty_schedule: Schedule<'_, ()> = Schedule::new(guard_empty);
     let empty_svg = empty_schedule.render();
-    assert!(!empty_svg.is_empty());
+    assert_ne!(empty_svg, "");
 
     taski::make_guard!(guard_non_empty);
     let mut schedule = Schedule::new(guard_non_empty);
@@ -268,7 +270,7 @@ async fn render_smoke_tests_for_empty_and_non_empty() -> eyre::Result<()> {
     assert_eq!(executor.execution().output_ref(h).copied(), Some(2));
 
     let trace_svg = executor.trace().render()?;
-    assert!(!trace_svg.is_empty());
+    assert_ne!(trace_svg, "");
 
     Ok(())
 }

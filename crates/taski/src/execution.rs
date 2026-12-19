@@ -38,13 +38,13 @@ impl Default for TaskExecution {
     }
 }
 
-#[derive(Debug, Default)]
 /// Execution state for a branded schedule.
 ///
 /// An `Execution` is created by a [`crate::PolicyExecutor`] and updated as tasks transition through
 /// [`task::State`]s.
 ///
 /// The `'id` lifetime ensures that task ids/handles belong to the same schedule.
+#[derive(Debug, Default)]
 pub struct Execution<'id> {
     schedule_id: u64,
     tasks: Vec<TaskExecution>,
@@ -78,6 +78,9 @@ impl<'id> Execution<'id> {
             .flatten()
     }
 
+    /// Sets the time the task may run before it fails, or `None` to let it run unbounded.
+    ///
+    /// A task id from another schedule is ignored.
     pub fn set_task_timeout(&mut self, task_id: dag::TaskId<'id>, timeout: Option<Duration>) {
         if !self.validate_task_id(task_id) {
             return;
@@ -90,6 +93,7 @@ impl<'id> Execution<'id> {
         *slot = timeout;
     }
 
+    /// Sets the timeout of the task behind `handle`, as [`Execution::set_task_timeout`] does.
     pub fn set_task_timeout_handle<O: 'static>(
         &mut self,
         handle: dag::Handle<'id, O>,
@@ -181,14 +185,14 @@ impl<'id> Execution<'id> {
         task.state = task::State::Failed;
     }
 
-    #[must_use]
     /// Returns the number of tasks currently in the `Running` state.
+    #[must_use]
     pub fn running_count(&self) -> usize {
         self.running_count
     }
 
-    #[must_use]
     /// Returns the number of tasks that have not yet completed.
+    #[must_use]
     pub fn unfinished_count(&self) -> usize {
         self.unfinished_count
     }
@@ -243,11 +247,19 @@ impl<'id> Execution<'id> {
         self.output_ref_task_id::<O>(handle.task_id())
     }
 
+    /// Moves a task's output out of the execution.
+    ///
+    /// Returns `None` if the task has not completed successfully, its output was already taken,
+    /// or the type does not match, which leaves the output in place.
     #[must_use]
     pub fn take_output<O: 'static>(&mut self, handle: dag::Handle<'id, O>) -> Option<O> {
         self.take_output_task_id::<O>(handle.task_id())
     }
 
+    /// Moves a task's output out of the execution without naming its type.
+    ///
+    /// Returns `None` if the task has not completed successfully, its output was already taken,
+    /// or the task id belongs to another schedule.
     #[must_use]
     pub fn take_output_dyn(&mut self, task_id: dag::TaskId<'id>) -> Option<Box<dyn Any + Send>> {
         if !self.validate_task_id(task_id) {

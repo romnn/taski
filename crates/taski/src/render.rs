@@ -22,9 +22,12 @@ impl Rgba {
 }
 
 #[cfg(feature = "render")]
-#[allow(clippy::cast_sign_loss)]
-#[allow(clippy::cast_possible_truncation)]
 impl From<palette::rgb::Rgba> for Rgba {
+    #[expect(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "each channel lies in 0.0..=1.0, so the scaled value fits a u8"
+    )]
     fn from(color: palette::rgb::Rgba) -> Self {
         Self(
             (color.red * 255.0) as u8,
@@ -36,9 +39,12 @@ impl From<palette::rgb::Rgba> for Rgba {
 }
 
 #[cfg(feature = "render")]
-#[allow(clippy::cast_sign_loss)]
-#[allow(clippy::cast_possible_truncation)]
 impl From<Rgba> for layout::core::color::Color {
+    #[expect(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "alpha lies in 0.0..=1.0, so the scaled value fits a u8"
+    )]
     fn from(color: Rgba) -> Self {
         let Rgba(r, g, b, a) = color;
         Self::new(u32::from_be_bytes([r, g, b, (a * 255.0) as u8]))
@@ -53,8 +59,6 @@ impl From<Rgba> for plotters::prelude::RGBAColor {
 }
 
 #[cfg(feature = "render")]
-#[allow(clippy::cast_sign_loss)]
-#[allow(clippy::cast_possible_truncation)]
 fn hue_to_rgb(hue: palette::RgbHue) -> palette::rgb::Rgba {
     use palette::IntoColor;
     let hsv = palette::Hsv::new(hue, 1.0, 1.0);
@@ -83,11 +87,15 @@ pub fn color_from_id<I: std::hash::Hash>(id: I) -> Rgba {
 #[cfg(feature = "render")]
 #[cfg_attr(docsrs, doc(cfg(feature = "render")))]
 pub mod trace {
+    //! Trace rendering.
+    //!
+    //! These methods are only available with the `render` feature enabled.
+
     use plotters::prelude::*;
     use std::time::Duration;
 
-    #[derive(thiserror::Error, Debug)]
     /// Errors that can occur when rendering a trace.
+    #[derive(thiserror::Error, Debug)]
     pub enum Error {
         /// The trace is too large to render within fixed limits.
         #[error("the trace is too large to be rendered")]
@@ -134,8 +142,6 @@ pub mod trace {
         ///
         /// # Errors
         /// - If the trace is too large to be rendered.
-        #[allow(clippy::cast_possible_truncation)]
-        #[allow(clippy::cast_precision_loss)]
         pub fn render(&self) -> Result<String, Error> {
             #[derive(Default, Debug, Clone)]
             struct Bar<T> {
@@ -197,6 +203,10 @@ pub mod trace {
             let height = u32::try_from(bars.len()).map_err(|_| Error::TooLarge)?
                 * u32::try_from(BAR_HEIGHT).map_err(|_| Error::TooLarge)?
                 + 5;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a width in pixels needs far less precision than a nanosecond count"
+            )]
             let bar_width = f64::from(TARGET_WIDTH - 200) / latest as f64;
 
             let mut content = String::new();
@@ -211,9 +221,9 @@ pub mod trace {
                 for (i, bar) in bars.iter().enumerate() {
                     let i = i32::try_from(i).map_err(|_| Error::TooLarge)?;
 
-                    let top_left = ((bar_width * bar.begin as f64) as i32, BAR_HEIGHT * i);
+                    let top_left = (to_pixels(bar_width, bar.begin), BAR_HEIGHT * i);
                     let bottom_right = (
-                        (bar_width * (bar.begin + bar.length) as f64) as i32 + 2,
+                        to_pixels(bar_width, bar.begin + bar.length) + 2,
                         BAR_HEIGHT * (i + 1),
                     );
 
@@ -234,16 +244,23 @@ pub mod trace {
                         .draw_text(
                             &bar.label,
                             &text_style,
-                            (
-                                (bar_width * bar.begin as f64) as i32 + 1,
-                                BAR_HEIGHT * i + 5,
-                            ),
+                            (to_pixels(bar_width, bar.begin) + 1, BAR_HEIGHT * i + 5),
                         )
                         .map_err(|err| Error::Render(format!("{err:?}")))?;
                 }
             }
             Ok(content)
         }
+    }
+
+    /// Scales a point in time, as counted in the trace, to a horizontal pixel position.
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "a pixel position needs neither the range nor the precision of a nanosecond count"
+    )]
+    fn to_pixels(pixels_per_unit: f64, time: u128) -> i32 {
+        (pixels_per_unit * time as f64) as i32
     }
 }
 
@@ -318,7 +335,7 @@ pub mod schedule {
         #[must_use]
         pub fn render(&self) -> String {
             if self.dag.node_count() == 0 {
-                return "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string();
+                return r#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#.to_string();
             }
 
             let mut graph = VisualGraph::new(Orientation::TopToBottom);
