@@ -1,4 +1,1 @@
 min-age = "7d"
-
-[global]
-exclude-folders = ["/examples"]
