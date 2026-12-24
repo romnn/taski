@@ -125,9 +125,10 @@ At a high level `PolicyExecutor::run()`:
 - When a task completes:
   - Records timing info in `trace`.
   - If it succeeded, newly-unblocked dependants become ready.
-  - If it failed, the executor follows a fail-fast strategy (dependent tasks can be failed due to failed dependencies).
+  - If it returned an error or panicked, its dependants fail with it, and all other tasks run on.
 
-`PolicyExecutor::run()` returns a `RunReport` on success and a `RunError` if execution stalls.
+`PolicyExecutor::run()` returns a `RunReport` that counts the failed tasks, and a `RunError` only if execution stalls or times out.
+`Execution::error` returns the error of a failed task.
 
 ## Design decisions
 

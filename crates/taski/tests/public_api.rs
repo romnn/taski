@@ -372,6 +372,60 @@ async fn independent_branch_can_succeed_even_if_other_branch_fails() -> eyre::Re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_tasks_error_is_available_after_the_run() -> eyre::Result<()> {
+    taski::make_guard!(guard);
+    let mut schedule = Schedule::new(guard);
+
+    let failed = schedule.add_closure(fail_u32, ())?;
+    let dependant = schedule.add_closure(add_one_u32, (failed,))?;
+    let succeeded = schedule.add_closure(ok_u32, ())?;
+
+    let mut executor = PolicyExecutor::fifo(schedule);
+    executor.run().await?;
+
+    let error = |task_id| executor.execution().error(task_id).map(ToString::to_string);
+    assert_eq!(error(failed.task_id()).as_deref(), Some("fail"));
+    assert_eq!(
+        error(dependant.task_id()).as_deref(),
+        Some("task dependency failed")
+    );
+    assert_eq!(error(succeeded.task_id()), None);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panicking_task_fails_alone() -> eyre::Result<()> {
+    async fn panicking() -> TaskResult<u32> {
+        panic!("boom {}", 1)
+    }
+
+    taski::make_guard!(guard);
+    let mut schedule = Schedule::new(guard);
+
+    let panicked = schedule.add_closure(panicking, ())?;
+    let dependant = schedule.add_closure(add_one_u32, (panicked,))?;
+    let independent = schedule.add_closure(ok_u32, ())?;
+
+    let mut executor = PolicyExecutor::fifo(schedule).max_concurrent(Some(1));
+    let report = executor.run().await?;
+
+    assert_eq!(report.failed_tasks, 2);
+    let execution = executor.execution();
+    assert_eq!(
+        execution
+            .error(panicked.task_id())
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("task panicked: boom 1")
+    );
+    assert!(execution.state(dependant.task_id()).did_fail());
+    assert_eq!(execution.output_ref(independent).copied(), Some(10));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dependant_fails_if_dependency_fails() -> eyre::Result<()> {
     taski::make_guard!(guard);
     let mut schedule = Schedule::new(guard);

@@ -50,7 +50,7 @@ impl taski::Task2<i32, i32, i32> for Sum {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), taski::schedule::BuildError> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     taski::make_guard!(guard);
     let mut schedule = Schedule::new(guard);
 
@@ -61,7 +61,8 @@ async fn main() -> Result<(), taski::schedule::BuildError> {
     let three = schedule.add_node(Sum, (one, two))?;
 
     let mut executor = PolicyExecutor::fifo(schedule);
-    executor.run().await.ok();
+    let report = executor.run().await?;
+    assert_eq!(report.failed_tasks, 0);
 
     let output = executor.execution().output_ref(three).copied();
     assert_eq!(output, Some(3));

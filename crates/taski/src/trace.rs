@@ -212,9 +212,9 @@ pub enum TaskResultKind<'a> {
         /// The timeout the task exceeded.
         timeout: Duration,
     },
-    /// The task returned an error.
+    /// The task returned an error or panicked.
     Failed {
-        /// The error the task returned.
+        /// The error the task failed with.
         err: &'a crate::task::Error,
     },
 }
@@ -234,7 +234,7 @@ pub trait OnTaskStart<'id, L>: Clone + Send + Sync + 'id {
 /// Observes a task as it finishes.
 pub trait OnTaskResult<'id, L>: Clone + Send + Sync + 'id {
     /// Called when a started `task` finishes, with how it finished and the span it ran in: its
-    /// future returned, or its timeout expired.
+    /// future returned or panicked, or its timeout expired.
     fn on_result(&mut self, task: &TaskContext<'id, L>, result: TaskResultKind<'_>, span: &Span);
 }
 

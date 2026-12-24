@@ -50,6 +50,14 @@ pub async fn run(options: Options) -> eyre::Result<()> {
         executor.trace().render_to(path)?;
     }
 
+    // The first failed task in this order is the cause of the others' failures.
+    for task_id in executor.schedule().task_ids_in_topological_order() {
+        if let Some(err) = executor.execution().error(task_id) {
+            let name = executor.schedule().task(task_id).name();
+            eyre::bail!("{name} failed: {err:?}");
+        }
+    }
+
     // copy to example dir so we can test
     if let Some(path) = output_path
         && let Some(output_path) = executor.execution().output_ref(result).cloned()
