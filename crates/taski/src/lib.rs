@@ -203,10 +203,10 @@ mod tests {
             n5_p4.task_id(),
             n6_p3.task_id(),
             n3_p2.task_id(),
-            // same priority is executed in reverse order of insertion
-            n4_p1.task_id(),
-            n2_p1.task_id(),
+            // Tasks of the same priority run in the order they became ready.
             n1_p1.task_id(),
+            n2_p1.task_id(),
+            n4_p1.task_id(),
         ];
 
         assert_eq!(running_order.as_slice(), &expected_order);
@@ -471,19 +471,25 @@ mod tests {
         make_guard!(guard);
         let mut schedule: Schedule<'_, ()> = Schedule::new(guard);
 
-        let _slow = schedule.add_closure(
+        let slow = schedule.add_closure(
             || async {
                 futures_timer::Delay::new(200 * MILLISECOND).await;
                 Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
             },
             (),
         )?;
+        schedule.add_closure(|(): ()| async { Ok(()) }, (slow,))?;
 
         let mut executor = PolicyExecutor::fifo(schedule).timeout(Some(10 * MILLISECOND));
         let res = executor.run().await;
         assert_that!(
             res,
-            matches_pattern!(Err(matches_pattern!(executor::RunError::TimedOut { .. })))
+            matches_pattern!(Err(matches_pattern!(executor::RunError::TimedOut {
+                unfinished_tasks: eq(&2),
+                pending_task_indices: elements_are![eq(&1)],
+                running_task_indices: elements_are![eq(&0)],
+                ..
+            })))
         );
         Ok(())
     }

@@ -22,12 +22,16 @@ pub trait Policy<'id, L> {
     fn reset(&mut self);
 
     /// Called when a task becomes ready to run.
+    ///
+    /// Tasks that become ready at the same time are reported in the order they were added.
     fn on_task_ready(&mut self, task_id: dag::TaskId<'id>, schedule: &Schedule<'id, L>);
 
     /// Called when a task is marked as running.
     fn on_task_started(&mut self, task_id: dag::TaskId<'id>, schedule: &Schedule<'id, L>);
 
-    /// Called when a task finishes (succeeded or failed).
+    /// Called when a started task finishes (succeeded or failed).
+    ///
+    /// Tasks that are failed without being started, because a dependency failed, are not reported.
     fn on_task_finished(
         &mut self,
         task_id: dag::TaskId<'id>,
@@ -102,20 +106,30 @@ impl<'id, L: 'id> Policy<'id, L> for Fifo {
         schedule: &Schedule<'id, L>,
         execution: &Execution<'id>,
     ) -> Option<dag::TaskId<'id>> {
-        if let Some(limit) = self.max_concurrent
-            && execution.running_count() >= limit
-        {
-            return None;
-        }
-
-        while let Some(task_idx) = self.ready.pop_front() {
-            let task_id = schedule.task_id(task_idx);
-            if execution.state(task_id).is_pending() {
-                return Some(task_id);
-            }
-        }
-        None
+        next_ready_task(self.max_concurrent, &mut self.ready, schedule, execution)
     }
+}
+
+/// Takes the first pending task out of `ready`, unless `max_concurrent` tasks are running.
+fn next_ready_task<'id, L: 'id>(
+    max_concurrent: Option<usize>,
+    ready: &mut VecDeque<dag::Idx>,
+    schedule: &Schedule<'id, L>,
+    execution: &Execution<'id>,
+) -> Option<dag::TaskId<'id>> {
+    if let Some(limit) = max_concurrent
+        && execution.running_count() >= limit
+    {
+        return None;
+    }
+
+    while let Some(task_idx) = ready.pop_front() {
+        let task_id = schedule.task_id(task_idx);
+        if execution.state(task_id).is_pending() {
+            return Some(task_id);
+        }
+    }
+    None
 }
 
 /// Priority scheduling policy.
@@ -125,7 +139,8 @@ impl<'id, L: 'id> Policy<'id, L> for Fifo {
 pub struct Priority {
     /// Optional concurrency limit enforced by the policy.
     pub max_concurrent: Option<usize>,
-    ready: Vec<dag::Idx>,
+    /// The ready tasks in the order they run.
+    ready: VecDeque<dag::Idx>,
 }
 
 impl Priority {
@@ -146,7 +161,7 @@ impl Priority {
     pub fn from_limit(limit: Option<usize>) -> Self {
         Self {
             max_concurrent: limit,
-            ready: Vec::new(),
+            ready: VecDeque::new(),
         }
     }
 }
@@ -159,8 +174,13 @@ where
         self.ready.clear();
     }
 
-    fn on_task_ready(&mut self, task_id: dag::TaskId<'id>, _schedule: &Schedule<'id, L>) {
-        self.ready.push(task_id.idx());
+    fn on_task_ready(&mut self, task_id: dag::TaskId<'id>, schedule: &Schedule<'id, L>) {
+        let priority = schedule.task_metadata(task_id);
+        // Behind the tasks of the same priority, which became ready earlier.
+        let position = self
+            .ready
+            .partition_point(|&idx| schedule.task_metadata(schedule.task_id(idx)) >= priority);
+        self.ready.insert(position, task_id.idx());
     }
 
     fn on_task_started(&mut self, _task_id: dag::TaskId<'id>, _schedule: &Schedule<'id, L>) {}
@@ -178,31 +198,6 @@ where
         schedule: &Schedule<'id, L>,
         execution: &Execution<'id>,
     ) -> Option<dag::TaskId<'id>> {
-        if let Some(limit) = self.max_concurrent
-            && execution.running_count() >= limit
-        {
-            return None;
-        }
-
-        let mut best: Option<(usize, &L)> = None;
-        for (idx, &task_idx) in self.ready.iter().enumerate() {
-            let task_id = schedule.task_id(task_idx);
-            if !execution.state(task_id).is_pending() {
-                continue;
-            }
-
-            let metadata = schedule.task_metadata(task_id);
-            match best {
-                None => best = Some((idx, metadata)),
-                Some((best_idx, best_label)) => {
-                    if metadata > best_label || (metadata == best_label && idx > best_idx) {
-                        best = Some((idx, metadata));
-                    }
-                }
-            }
-        }
-
-        let (best_idx, _) = best?;
-        Some(schedule.task_id(self.ready.remove(best_idx)))
+        next_ready_task(self.max_concurrent, &mut self.ready, schedule, execution)
     }
 }

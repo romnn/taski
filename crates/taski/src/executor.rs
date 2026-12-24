@@ -215,6 +215,19 @@ where
         (&self.schedule, &mut self.execution)
     }
 
+    /// Returns the node indices of the tasks that have not started.
+    fn pending_task_indices(&self) -> Vec<usize> {
+        self.schedule
+            .dag
+            .node_indices()
+            .filter(|&idx| {
+                let task_id = self.schedule.task_id(idx);
+                self.execution.state(task_id).is_pending()
+            })
+            .map(dag::Idx::index)
+            .collect()
+    }
+
     /// Returns the execution trace collected during the run.
     #[must_use]
     pub fn trace(&self) -> &trace::Trace<dag::TaskId<'id>> {
@@ -301,14 +314,19 @@ where
         reason = "one loop starts ready tasks, collects their results and propagates failures, which share its local state"
     )]
     pub async fn run(&mut self) -> Result<RunReport, RunError> {
+        use futures::future::{Either, FutureExt};
         use futures::stream::{FuturesUnordered, StreamExt};
         use std::time::Instant;
 
         let mut running_tasks: FuturesUnordered<schedule::TaskOutputFut<'id>> =
             FuturesUnordered::new();
 
-        let deadline = self.timeout.map(|timeout| Instant::now() + timeout);
-        let mut running_task_ids: Vec<dag::TaskId<'id>> = Vec::new();
+        let mut run_timeout = match self.timeout {
+            Some(timeout) => futures_timer::Delay::new(timeout)
+                .map(move |()| timeout)
+                .left_future(),
+            None => futures::future::pending().right_future(),
+        };
 
         let node_count = self.schedule.dag.node_count();
         let mut succeeded_tasks = 0usize;
@@ -348,8 +366,6 @@ where
                 self.execution.mark_running(task_id, Instant::now());
                 self.policy.on_task_started(task_id, &self.schedule);
 
-                running_task_ids.push(task_id);
-
                 let mut task_trace = self.task_trace.clone();
                 let task_timeout = self.execution.task_timeout(task_id);
                 let task_context = trace::TaskContext {
@@ -383,7 +399,7 @@ where
                                 futures::pin_mut!(timeout_fut);
 
                                 match futures::future::select(task_fut, timeout_fut).await {
-                                    futures::future::Either::Left((output, _)) => {
+                                    Either::Left((output, _)) => {
                                         match &output.2 {
                                             Ok(_) => task_trace.on_result(
                                                 &task_context,
@@ -398,7 +414,7 @@ where
                                         }
                                         output
                                     }
-                                    futures::future::Either::Right(((), _)) => {
+                                    Either::Right(((), _)) => {
                                         let end = Instant::now();
                                         let traced = crate::trace::Task {
                                             label,
@@ -463,14 +479,7 @@ where
                     self.policy
                         .on_task_finished(task_id, task::State::Failed, &self.schedule);
                     let failed = self.schedule.fail_dependants(&mut self.execution, task_id);
-                    for failed_task_id in failed {
-                        failed_tasks = failed_tasks.saturating_add(1);
-                        self.policy.on_task_finished(
-                            failed_task_id,
-                            task::State::Failed,
-                            &self.schedule,
-                        );
-                    }
+                    failed_tasks = failed_tasks.saturating_add(failed.len());
                 }
             }
 
@@ -478,99 +487,30 @@ where
                 break;
             }
 
-            let next_output = if let Some(deadline) = deadline {
-                let now = Instant::now();
-                if now >= deadline {
-                    let pending_task_indices: Vec<_> = self
-                        .schedule
-                        .dag
-                        .node_indices()
-                        .filter_map(|idx| {
-                            let task_id = dag::TaskId::new(self.schedule_id, idx);
-                            if self.execution.state(task_id).is_pending() {
-                                Some(idx.index())
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-
-                    let running_task_indices: Vec<_> = running_task_ids
-                        .iter()
-                        .filter(|&&task_id| self.execution.state(task_id).is_running())
-                        .map(|task_id| task_id.idx().index())
-                        .collect();
-
-                    return Err(RunError::TimedOut {
-                        timeout: self.timeout.unwrap_or_default(),
-                        unfinished_tasks: self.execution.unfinished_count(),
-                        pending_task_indices,
-                        running_task_indices,
-                    });
-                }
-
-                let remaining = deadline.saturating_duration_since(now);
-                let timeout_fut = futures_timer::Delay::new(remaining);
-                let next_task_fut = running_tasks.next();
-                futures::pin_mut!(timeout_fut);
-                futures::pin_mut!(next_task_fut);
-                match futures::future::select(next_task_fut, timeout_fut).await {
-                    futures::future::Either::Left((output, _)) => output,
-                    futures::future::Either::Right(((), _)) => {
-                        let pending_task_indices: Vec<_> = self
-                            .schedule
-                            .dag
-                            .node_indices()
-                            .filter_map(|idx| {
-                                let task_id = dag::TaskId::new(self.schedule_id, idx);
-                                if self.execution.state(task_id).is_pending() {
-                                    Some(idx.index())
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect();
-
-                        let running_task_indices: Vec<_> = running_task_ids
-                            .iter()
-                            .filter(|&&task_id| self.execution.state(task_id).is_running())
-                            .map(|task_id| task_id.idx().index())
-                            .collect();
-
+            // The timeout is polled first, so tasks that are always ready cannot outrun it.
+            let next_output =
+                match futures::future::select(&mut run_timeout, running_tasks.next()).await {
+                    Either::Left((timeout, _)) => {
                         return Err(RunError::TimedOut {
-                            timeout: self.timeout.unwrap_or_default(),
+                            timeout,
                             unfinished_tasks: self.execution.unfinished_count(),
-                            pending_task_indices,
-                            running_task_indices,
+                            pending_task_indices: self.pending_task_indices(),
+                            running_task_indices: self
+                                .schedule
+                                .running(&self.execution)
+                                .map(|task_id| task_id.idx().index())
+                                .collect(),
                         });
                     }
-                }
-            } else {
-                running_tasks.next().await
-            };
+                    Either::Right((next_output, _)) => next_output,
+                };
 
             let Some((task_id, traced, result)) = next_output else {
-                let pending_task_indices: Vec<_> = self
-                    .schedule
-                    .dag
-                    .node_indices()
-                    .filter_map(|idx| {
-                        let task_id = dag::TaskId::new(self.schedule_id, idx);
-                        if self.execution.state(task_id).is_pending() {
-                            Some(idx.index())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-
                 return Err(RunError::Stalled {
                     unfinished_tasks: self.execution.unfinished_count(),
-                    pending_task_indices,
+                    pending_task_indices: self.pending_task_indices(),
                 });
             };
-
-            running_task_ids.retain(|&id| id != task_id);
 
             self.trace.tasks.push((task_id, traced));
 
@@ -593,21 +533,19 @@ where
 
             if state.did_fail() {
                 let failed = self.schedule.fail_dependants(&mut self.execution, task_id);
-                for failed_task_id in failed {
-                    failed_tasks = failed_tasks.saturating_add(1);
-                    self.policy.on_task_finished(
-                        failed_task_id,
-                        task::State::Failed,
-                        &self.schedule,
-                    );
-                }
+                failed_tasks = failed_tasks.saturating_add(failed.len());
             }
 
-            for dependant_idx in self
+            // The graph yields the newest dependant first, but tasks that become ready together
+            // are reported in the order they were added.
+            let mut dependants: Vec<dag::Idx> = self
                 .schedule
                 .dag
                 .neighbors_directed(task_id.idx(), petgraph::Direction::Outgoing)
-            {
+                .collect();
+            dependants.sort_unstable();
+
+            for dependant_idx in dependants {
                 let dependant_task_id = dag::TaskId::new(self.schedule_id, dependant_idx);
                 if !self.execution.state(dependant_task_id).is_pending() {
                     continue;

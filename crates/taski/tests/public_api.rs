@@ -251,6 +251,43 @@ async fn policy_hooks_fire_once_per_task_in_successful_run() -> eyre::Result<()>
     Ok(())
 }
 
+/// Two failing tasks share a chain of dependants, which fails without ever starting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn policy_hears_only_of_started_tasks_that_they_finished() -> eyre::Result<()> {
+    taski::make_guard!(guard);
+    let mut schedule = Schedule::new(guard);
+
+    let a = schedule.add_closure(fail_u32, ())?;
+    let b = schedule.add_closure(fail_u32, ())?;
+    let sum = schedule.add_closure(sum_u32, (a, b))?;
+    schedule.add_closure(add_one_u32, (sum,))?;
+
+    let log = std::sync::Arc::new(std::sync::Mutex::new(EventPolicyLog {
+        reset_count: 0,
+        ready: Vec::new(),
+        started: Vec::new(),
+        finished: Vec::new(),
+    }));
+    let policy = EventPolicy {
+        log: std::sync::Arc::clone(&log),
+        ready_queue: VecDeque::new(),
+    };
+
+    let mut executor = PolicyExecutor::new(schedule, policy);
+    let report = executor.run().await?;
+    assert_eq!(report.failed_tasks, 4);
+
+    let log = log
+        .lock()
+        .map_err(|_| eyre::eyre!("failed to lock policy log"))?;
+    let mut finished: Vec<_> = log.finished.iter().map(|(idx, _)| *idx).collect();
+    finished.sort_unstable();
+    assert_eq!(log.started, [0, 1]);
+    assert_eq!(finished, [0, 1]);
+
+    Ok(())
+}
+
 #[cfg(feature = "render")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn render_smoke_tests_for_empty_and_non_empty() -> eyre::Result<()> {
@@ -533,6 +570,38 @@ async fn fifo_respects_max_concurrency() -> eyre::Result<()> {
     assert_eq!(report.failed_tasks, 0);
 
     assert_eq!(executor.trace().max_concurrent(), 2);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fifo_runs_dependants_of_one_task_in_insertion_order() -> eyre::Result<()> {
+    taski::make_guard!(guard);
+    let mut schedule = Schedule::new(guard);
+
+    let root = schedule.add_input(1_u32);
+    let first = schedule.add_closure(add_one_u32, (root,))?;
+    let second = schedule.add_closure(add_one_u32, (root,))?;
+    let third = schedule.add_closure(add_one_u32, (root,))?;
+
+    let mut executor = PolicyExecutor::fifo(schedule).max_concurrent(Some(1));
+    executor.run().await?;
+
+    let order: Vec<_> = executor
+        .trace()
+        .tasks
+        .iter()
+        .map(|(task_id, _)| *task_id)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            root.task_id(),
+            first.task_id(),
+            second.task_id(),
+            third.task_id()
+        ]
+    );
 
     Ok(())
 }
