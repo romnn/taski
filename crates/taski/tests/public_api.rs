@@ -472,6 +472,24 @@ async fn started_and_completed_timestamps_exist_for_traced_tasks() -> eyre::Resu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_runs_inside_a_spawned_task() -> eyre::Result<()> {
+    let output = tokio::spawn(async {
+        taski::make_guard!(guard);
+        let mut schedule: Schedule<'_, ()> = Schedule::new(guard);
+        let input = schedule.add_input(1_u32);
+        let output = schedule.add_closure(add_one_u32, (input,)).ok()?;
+
+        let mut executor = PolicyExecutor::fifo(schedule);
+        executor.run().await.ok()?;
+        executor.execution().output_ref(output).copied()
+    })
+    .await?;
+    assert_eq!(output, Some(2));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stalled_when_policy_never_schedules_anything() -> eyre::Result<()> {
     taski::make_guard!(guard);
     let mut schedule = Schedule::new(guard);
