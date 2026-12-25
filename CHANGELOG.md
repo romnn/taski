@@ -5,6 +5,9 @@
 - **`Error` forwards only `Display` and `source()`.** It derives its implementation now, so the
   deprecated `Error::description` returns the standard text and `Error::cause` returns `source()`,
   instead of forwarding to the wrapped error.
+- **The future of `PolicyExecutor::run` is `Send`, so a schedule can run inside `tokio::spawn`.** The
+  futures of closure tasks, and `task::Fut`, must be `Send` for this, as those of the `TaskN` traits
+  already were: a closure task that holds an `Rc` across an `.await` no longer compiles.
 - **`Policy::on_task_finished` is called only for tasks that were started.** Tasks that fail because
   a dependency failed no longer reach it, so a policy that counts running tasks keeps its limits.
 - **Tasks that become ready together run in the order they were added.** `PolicyExecutor::fifo` ran

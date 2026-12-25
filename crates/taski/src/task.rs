@@ -71,7 +71,7 @@ impl std::fmt::Debug for Error {
 pub type Result<O> = std::result::Result<O, Box<dyn std::error::Error + Send + Sync + 'static>>;
 
 /// Boxed future returned by closure-based tasks.
-pub type Fut<O> = Pin<Box<dyn Future<Output = Result<O>>>>;
+pub type Fut<O> = Pin<Box<dyn Future<Output = Result<O>> + Send>>;
 
 /// Internal abstraction for async closures used with [`crate::Schedule::add_closure`].
 ///
@@ -613,7 +613,7 @@ The returned future must resolve to [`crate::task::Result<O>`].
         impl<F, C, $( $type ),*, O> $name<$( $type ),*, O> for C
         where
             C: FnOnce($( $type ),*) -> F,
-            F: Future<Output = Result<O>> + 'static,
+            F: Future<Output = Result<O>> + Send + 'static,
         {
             fn run(self: Box<Self>, $($type: $type),*) -> Fut<O> {
                 Box::pin(self($( $type ),*))
@@ -654,7 +654,7 @@ closure!(Closure8: T1, T2, T3, T4, T5, T6, T7, T8);
 impl<F, C, O> Closure<(), O> for C
 where
     C: FnOnce() -> F,
-    F: Future<Output = Result<O>> + 'static,
+    F: Future<Output = Result<O>> + Send + 'static,
 {
     fn run(self: Box<Self>, (): ()) -> Fut<O> {
         Box::pin(self())

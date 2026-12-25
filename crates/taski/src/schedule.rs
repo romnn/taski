@@ -60,7 +60,7 @@ pub(crate) type TaskOutput<'id> = (
     Result<Box<dyn std::any::Any + Send>, task::Error>,
 );
 
-pub(crate) type TaskOutputFut<'id> = Pin<Box<dyn Future<Output = TaskOutput<'id>> + 'id>>;
+pub(crate) type TaskOutputFut<'id> = Pin<Box<dyn Future<Output = TaskOutput<'id>> + Send + 'id>>;
 
 /// Trait representing a schedulable task node.
 ///
