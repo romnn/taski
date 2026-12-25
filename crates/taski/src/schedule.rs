@@ -40,6 +40,10 @@ pub enum Error {
     /// A dependency failed, so the task could not be run.
     #[error("task dependency failed")]
     FailedDependency,
+
+    /// The run that started the task timed out or was dropped before the task finished.
+    #[error("task was interrupted")]
+    Interrupted,
 }
 
 /// A schedule construction error.

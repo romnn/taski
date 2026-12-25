@@ -570,6 +570,43 @@ async fn stalled_when_policy_never_schedules_anything() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A run is dropped while its first task runs, and the next run finishes the schedule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_run_goes_on_after_a_dropped_one() -> eyre::Result<()> {
+    taski::make_guard!(guard);
+    let mut schedule = Schedule::new(guard);
+
+    let finished = schedule.add_input(1_u32);
+    let interrupted = schedule.add_closure(std::future::pending::<TaskResult<u32>>, ())?;
+    let dependant = schedule.add_closure(add_one_u32, (interrupted,))?;
+    let pending = schedule.add_closure(add_one_u32, (finished,))?;
+
+    let mut executor = PolicyExecutor::fifo(schedule).max_concurrent(Some(1));
+    let first_run = tokio::time::timeout(Duration::from_millis(50), executor.run()).await;
+    assert!(first_run.is_err());
+
+    let report = executor.run().await?;
+    assert_eq!(report.total_tasks, 4);
+    assert_eq!(report.succeeded_tasks, 2);
+    assert_eq!(report.failed_tasks, 2);
+    let execution = executor.execution();
+    assert_eq!(execution.running_count(), 0);
+    assert_eq!(execution.output_ref(pending).copied(), Some(2));
+    assert_eq!(
+        execution
+            .error(interrupted.task_id())
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("task was interrupted")
+    );
+    assert!(execution.state(dependant.task_id()).did_fail());
+
+    // Nothing is left to run.
+    assert_eq!(executor.run().await?, report);
+
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn output_ref_is_none_before_run_and_some_after_run() -> eyre::Result<()> {
     taski::make_guard!(guard);
