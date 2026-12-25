@@ -8,7 +8,7 @@
 - **`Policy::on_task_finished` is called only for tasks that were started.** Tasks that fail because
   a dependency failed no longer reach it, so a policy that counts running tasks keeps its limits.
 - **Tasks that become ready together run in the order they were added.** `PolicyExecutor::fifo` ran
-  the dependants of a finished task in reverse, and `PolicyExecutor::priority` did the same with tasks
-  of equal priority.
-- **Large schedules run faster.** The time spent on scheduling with a priority policy, on finished
-  tasks and on failed dependants no longer grows with the square of the number of tasks.
+  the dependants of a finished task in reverse. Among tasks of equal priority, `PolicyExecutor::priority`
+  now starts the one that became ready first, where it started the last one.
+- **Large schedules run faster.** The priority policy no longer compares every ready task for each
+  task it starts, and the run loop no longer searches all running or all failed tasks.
