@@ -18,22 +18,36 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-fn summarize(s: &dyn std::fmt::Debug, max_length: usize) -> String {
-    let s = format!("{s:?}");
-    let char_count = s.chars().count();
-    if char_count <= max_length {
-        return s;
+/// Text that takes no more than a number of characters, and then fails every write.
+struct TextHead {
+    text: String,
+    remaining_chars: usize,
+}
+
+impl std::fmt::Write for TextHead {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for char in text.chars() {
+            self.remaining_chars = self.remaining_chars.checked_sub(1).ok_or(std::fmt::Error)?;
+            self.text.push(char);
+        }
+        Ok(())
     }
+}
 
-    let head_len = max_length / 2;
-    let tail_len = max_length.saturating_sub(head_len);
+/// Returns the start of `value`'s `Debug` output, without formatting much more than that.
+fn summarize(value: &dyn std::fmt::Debug, max_chars: usize) -> String {
+    use std::fmt::Write;
 
-    let head: String = s.chars().take(head_len).collect();
-    let tail: String = s
-        .chars()
-        .skip(char_count.saturating_sub(tail_len))
-        .collect();
-    format!("{head}...{tail}")
+    let mut head = TextHead {
+        text: String::new(),
+        remaining_chars: max_chars,
+    };
+    let is_complete = write!(head, "{value:?}").is_ok();
+    let TextHead { mut text, .. } = head;
+    if !is_complete {
+        text.push_str("...");
+    }
+    text
 }
 
 /// A type-erased reference to a schedulable task node.

@@ -624,6 +624,45 @@ async fn fifo_runs_dependants_of_one_task_in_insertion_order() -> eyre::Result<(
     Ok(())
 }
 
+/// A value whose `Debug` output is long, which counts how many pieces of it were formatted.
+struct LongValue {
+    formatted_pieces: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl std::fmt::Debug for LongValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for _ in 0..1000 {
+            self.formatted_pieces
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            f.write_str("123456789 ")?;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn an_input_is_named_after_the_start_of_its_value() {
+    taski::make_guard!(guard);
+    let mut schedule = Schedule::new(guard);
+
+    let formatted_pieces = std::sync::Arc::default();
+    let short = schedule.add_input("short");
+    let long = schedule.add_input(LongValue {
+        formatted_pieces: std::sync::Arc::clone(&formatted_pieces),
+    });
+
+    assert_eq!(schedule.task(short.task_id()).name(), "Input(\"short\")");
+    assert_eq!(
+        schedule.task(long.task_id()).name(),
+        "Input(123456789 123456789 ...)"
+    );
+    // The third piece did not fit, and nothing was formatted after it.
+    assert_eq!(
+        formatted_pieces.load(std::sync::atomic::Ordering::Relaxed),
+        3
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn schedule_ready_lists_tasks_without_dependencies() -> eyre::Result<()> {
     taski::make_guard!(guard);
