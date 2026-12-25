@@ -24,7 +24,6 @@ use crate::{
 
 use futures::Future;
 use generativity::Guard;
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -482,41 +481,31 @@ impl<'id, L: 'id> Schedule<'id, L> {
             .expect("add input")
     }
 
-    /// Marks all dependants as failed.
+    /// Fails all pending tasks that depend on `root`, directly or through other tasks.
     ///
-    /// Optionally also marks all dependencies as failed if they have
-    /// no pending dependants.
-    ///
-    /// TODO: is this correct and sufficient?
-    /// TODO: really test this...
+    /// Returns the ids of the tasks it failed.
     pub fn fail_dependants(
         &mut self,
         execution: &mut Execution<'id>,
         root: dag::TaskId<'id>,
     ) -> Vec<dag::TaskId<'id>> {
         let mut queue = vec![root];
-        let mut processed = HashSet::new();
-        processed.insert(root);
-
         let mut failed = Vec::new();
 
-        while let Some(idx) = queue.pop() {
+        while let Some(task_id) = queue.pop() {
             for dependant_idx in self
                 .dag
-                .neighbors_directed(idx.idx(), pg::Direction::Outgoing)
+                .neighbors_directed(task_id.idx(), pg::Direction::Outgoing)
             {
-                let dependant_idx = dag::TaskId::new(self.schedule_id, dependant_idx);
-                if !processed.insert(dependant_idx) {
+                // The dependants of a task that failed earlier failed together with it.
+                let dependant = &self.dag[dependant_idx];
+                if !dependant.state(execution).is_pending() {
                     continue;
                 }
 
-                let dependant = &self.dag[dependant_idx.idx()];
-                if dependant.state(execution).is_pending() {
-                    dependant.fail(execution, task::Error::new(Error::FailedDependency));
-                    failed.push(dependant_idx);
-                }
-
-                queue.push(dependant_idx);
+                dependant.fail(execution, task::Error::new(Error::FailedDependency));
+                failed.push(dependant.index());
+                queue.push(dependant.index());
             }
         }
 
