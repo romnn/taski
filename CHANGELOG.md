@@ -7,6 +7,8 @@
   instead of forwarding to the wrapped error.
 - **`Policy::on_task_finished` is called only for tasks that were started.** Tasks that fail because
   a dependency failed no longer reach it, so a policy that counts running tasks keeps its limits.
+- **`Schedule::add_input` no longer formats the whole value to name the input.** The name shows the first
+  20 characters of the value's `Debug` output, where it showed the first and the last ten.
 - **Tasks that become ready together run in the order they were added.** `PolicyExecutor::fifo` ran
   the dependants of a finished task in reverse. Among tasks of equal priority, `PolicyExecutor::priority`
   now starts the one that became ready first, where it started the last one.
