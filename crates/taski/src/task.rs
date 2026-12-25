@@ -10,10 +10,11 @@
 
 use crate::{dag, dependency::Dependencies, execution::Execution, schedule::Schedulable, task};
 
-use futures::Future;
+use futures::{Future, FutureExt};
 use parking_lot::Mutex;
 use std::any::Any;
 use std::hash::{Hash, Hasher};
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -79,9 +80,30 @@ impl std::fmt::Debug for Error {
     }
 }
 
+/// The error of a task that panicked.
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+#[error("task panicked: {message}")]
+pub struct PanicError {
+    /// The panic message, or a placeholder if the panic carried no string.
+    pub message: String,
+}
+
+impl PanicError {
+    fn from_payload(payload: &(dyn Any + Send)) -> Self {
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("<no message>");
+        Self {
+            message: message.to_string(),
+        }
+    }
+}
+
 /// Task result type used by `taski`.
 ///
-/// Returning `Err(_)` fails the task.
+/// Returning `Err(_)` fails the task, as a panic does.
 pub type Result<O> = std::result::Result<O, Box<dyn std::error::Error + Send + Sync + 'static>>;
 
 /// Boxed future returned by closure-based tasks.
@@ -439,14 +461,17 @@ where
         Some(Box::pin(async move {
             log::debug!("running {label}");
 
-            // this will consume the task
-            let result = task.run(inputs).await;
+            // This consumes the task.
+            // The future is not polled again after a panic, so nothing sees its broken state.
+            let result = AssertUnwindSafe(task.run(inputs)).catch_unwind().await;
 
             let end = Instant::now();
 
-            let result = result
-                .map(|output| Box::new(output) as Box<dyn Any + Send>)
-                .map_err(Error::from);
+            let result = match result {
+                Ok(Ok(output)) => Ok(Box::new(output) as Box<dyn Any + Send>),
+                Ok(Err(err)) => Err(Error::from(err)),
+                Err(payload) => Err(Error::new(PanicError::from_payload(payload.as_ref()))),
+            };
 
             let traced = crate::trace::Task {
                 label,

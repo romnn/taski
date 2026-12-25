@@ -210,6 +210,19 @@ impl<'id> Execution<'id> {
             .map_or(task::State::Pending, |t| t.state.clone())
     }
 
+    /// Returns the error that a task failed with.
+    ///
+    /// A task that never ran because a dependency failed has the error
+    /// [`FailedDependency`](crate::schedule::Error::FailedDependency).
+    /// Returns `None` if the task has not failed.
+    #[must_use]
+    pub fn error(&self, task_id: dag::TaskId<'id>) -> Option<&task::Error> {
+        if !self.validate_task_id(task_id) {
+            return None;
+        }
+        self.tasks.get(task_id.idx().index())?.error.as_ref()
+    }
+
     #[must_use]
     pub(crate) fn output_ref_task_id<O: 'static>(&self, task_id: dag::TaskId<'id>) -> Option<&O> {
         if !self.validate_task_id(task_id) {

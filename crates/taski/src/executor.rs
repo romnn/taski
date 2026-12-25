@@ -306,9 +306,13 @@ where
 {
     /// Runs the tasks in the graph.
     ///
+    /// A task that returns an error or panics does not fail the run.
+    /// Its dependants fail with it, all other tasks run on, the returned [`RunReport`] counts the
+    /// failures, and [`Execution::error`] returns each one's error.
+    ///
     /// # Errors
     /// - If the executor stalls (no runnable tasks and no running futures).
-    /// - If a task panics.
+    /// - If the run exceeds [its timeout](Self::timeout).
     #[expect(
         clippy::too_many_lines,
         reason = "one loop starts ready tasks, collects their results and propagates failures, which share its local state"
