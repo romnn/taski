@@ -20,3 +20,7 @@
   a `task::PanicError` with the panic message, its dependants fail, and all other tasks run on.
 - **Large schedules run faster.** The priority policy no longer compares every ready task for each
   task it starts, and the run loop no longer searches all running or all failed tasks.
+- **`PolicyExecutor::run` can be called again after a timeout or a dropped run.** It goes on with the
+  tasks that have not started, and fails the ones that were running with
+  `schedule::Error::Interrupted`, a new variant that an exhaustive `match` must cover. The `RunReport`
+  counts all tasks of the schedule, those of earlier runs included.

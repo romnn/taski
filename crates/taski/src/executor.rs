@@ -310,6 +310,11 @@ where
     /// Its dependants fail with it, all other tasks run on, the returned [`RunReport`] counts the
     /// failures, and [`Execution::error`] returns each one's error.
     ///
+    /// After a run that returned an error or whose future was dropped, another run goes on with the
+    /// tasks that have not started.
+    /// Tasks that were running then fail as [`Interrupted`](schedule::Error::Interrupted), because
+    /// their futures are gone and a task runs only once.
+    ///
     /// # Errors
     /// - If the executor stalls (no runnable tasks and no running futures).
     /// - If the run exceeds [its timeout](Self::timeout).
@@ -332,9 +337,13 @@ where
             None => futures::future::pending().right_future(),
         };
 
-        let node_count = self.schedule.dag.node_count();
-        let mut succeeded_tasks = 0usize;
-        let mut failed_tasks = 0usize;
+        let interrupted: Vec<_> = self.schedule.running(&self.execution).collect();
+        for task_id in interrupted {
+            let err = task::Error::new(schedule::Error::Interrupted);
+            self.execution.mark_failed(task_id, Instant::now(), err);
+            self.schedule.fail_dependants(&mut self.execution, task_id);
+        }
+
         // Nodes are never removed, so `node_indices` yields every index from zero in order and
         // a node's index is its position here.
         let mut remaining_dependencies: Vec<usize> = self
@@ -345,21 +354,17 @@ where
                 self.schedule
                     .dag
                     .neighbors_directed(node_idx, petgraph::Direction::Incoming)
+                    .filter(|&idx| {
+                        let task_id = self.schedule.task_id(idx);
+                        !self.execution.state(task_id).did_succeed()
+                    })
                     .count()
             })
             .collect();
 
         self.policy.reset();
-        for (node_idx, remaining) in self
-            .schedule
-            .dag
-            .node_indices()
-            .zip(&remaining_dependencies)
-        {
-            if *remaining == 0 {
-                self.policy
-                    .on_task_ready(dag::TaskId::new(self.schedule_id, node_idx), &self.schedule);
-            }
+        for task_id in self.schedule.ready(&self.execution) {
+            self.policy.on_task_ready(task_id, &self.schedule);
         }
 
         while self.execution.unfinished_count() > 0 {
@@ -479,11 +484,9 @@ where
                         &mut self.execution,
                         task::Error::new(schedule::Error::FailedDependency),
                     );
-                    failed_tasks = failed_tasks.saturating_add(1);
                     self.policy
                         .on_task_finished(task_id, task::State::Failed, &self.schedule);
-                    let failed = self.schedule.fail_dependants(&mut self.execution, task_id);
-                    failed_tasks = failed_tasks.saturating_add(failed.len());
+                    self.schedule.fail_dependants(&mut self.execution, task_id);
                 }
             }
 
@@ -522,12 +525,10 @@ where
             let state = match result {
                 Ok(output) => {
                     self.execution.mark_succeeded(task_id, now, output);
-                    succeeded_tasks = succeeded_tasks.saturating_add(1);
                     task::State::Succeeded
                 }
                 Err(err) => {
                     self.execution.mark_failed(task_id, now, err);
-                    failed_tasks = failed_tasks.saturating_add(1);
                     task::State::Failed
                 }
             };
@@ -536,8 +537,7 @@ where
                 .on_task_finished(task_id, state.clone(), &self.schedule);
 
             if state.did_fail() {
-                let failed = self.schedule.fail_dependants(&mut self.execution, task_id);
-                failed_tasks = failed_tasks.saturating_add(failed.len());
+                self.schedule.fail_dependants(&mut self.execution, task_id);
             }
 
             // The graph yields the newest dependant first, but tasks that become ready together
@@ -570,10 +570,20 @@ where
             }
         }
 
+        let total_tasks = self.schedule.dag.node_count();
+        let succeeded_tasks = self
+            .schedule
+            .dag
+            .node_indices()
+            .filter(|&idx| {
+                let task_id = self.schedule.task_id(idx);
+                self.execution.state(task_id).did_succeed()
+            })
+            .count();
         Ok(RunReport {
-            total_tasks: node_count,
+            total_tasks,
             succeeded_tasks,
-            failed_tasks,
+            failed_tasks: total_tasks - succeeded_tasks,
         })
     }
 }
